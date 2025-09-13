@@ -16,7 +16,7 @@ n_embd = 32
 torch.manual_seed(1337)
 
 #  wget https://raw.githubusercontent.com/karpathy/char-rnn/master/data/tinyshakespeare/input.txt
-with open('input.txt', 'r', encoding='utf-8') as f:
+with open('solo/input.txt', 'r', encoding='utf-8') as f:
   text = f.read()
 
 
@@ -67,16 +67,48 @@ def estimate_loss():
   model.train()
   return out
 
+
+class Head(nn.Module):
+
+  def __init__(self, head_size):
+    super().__init__()
+    self.key = nn.Linear(n_embd, head_size, bias=False)
+    self.query = nn.Linear(n_embd, head_size, bias=False)
+    self.value = nn.Linear(n_embd, head_size, bias=False)
+    self.register_buffer('tril', torch.tril(torch.ones(block_size, block_size)))
+  
+  def forward(self, x):
+    B, T, C = x.shape
+    k = self.key(x) # (B, T, C=head_size)
+    q = self.query(x) # (B, T, C=head_size)
+    wei = q @ k.transpose(-2, -1) * C**-0.5 #(B, T, C=head_size) @ (B, C=head_size, T) ---> (B, T, T)
+    wei = wei.masked_fill(self.tril[:T, :T] == 0, float('-inf'))
+    wei = F.softmax(wei, dim=-1) # (B, T, T)
+
+    v = self.value(x) # (B, T, C=head_size)
+    out = wei @ v # (B, T, T) @ (B, T, C=head_size) ---> (B, T, C=head_size)
+
+    return out
+
+
+
 class BigramLanguageModel(nn.Module):
 
   def __init__(self):
     super().__init__()
     self.token_embedding_table = nn.Embedding(vocab_size, n_embd)
+    self.position_embedding_table = nn.Embedding(block_size, n_embd)
     self.lm_head = nn.Linear(n_embd, vocab_size)
 
   def forward(self, idx, targets=None):
-    tok_emb = self.token_embedding_table(idx) # (B,T,C=vocab_size)
-    logits = self.lm_head(tok_emb)
+    B, T = idx.shape
+
+
+    tok_emb = self.token_embedding_table(idx) # (B,T,C=n_embd)
+    pos = torch.arange(T, dtype=torch.long, device=device) # shape (T)
+    pos_emb = self.position_embedding_table(pos) # shape (T, C=n_embd)
+    x = tok_emb + pos_emb # shape (B, T, C=n_embd)
+    logits = self.lm_head(tok_emb) # (B,T,C=vocab_size)
 
     if targets is None:
       loss = None

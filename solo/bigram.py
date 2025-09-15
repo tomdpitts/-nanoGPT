@@ -100,6 +100,20 @@ class MultiHeadAttention(nn.Module):
   def forward(self, x):
     return torch.cat([h(x) for h in self.heads], dim=-1)
 
+
+class FeedForward(nn.Module):
+  # a simple linear layer followed by a non-linearity
+
+  def __init(self, n_embd):
+    super().__init__()
+    self.frashhh = nn.Sequential(
+      nn.Linear(n_embd, n_embd),
+      nn.ReLU()
+    )
+
+  def forward(self, x):
+    return self.frashhh(x)
+
 class BigramLanguageModel(nn.Module):
 
   def __init__(self):
@@ -107,6 +121,7 @@ class BigramLanguageModel(nn.Module):
     self.token_embedding_table = nn.Embedding(vocab_size, n_embd)
     self.position_embedding_table = nn.Embedding(block_size, n_embd)
     self.sa_heads = MultiHeadAttention(4, n_embd//4)
+    self.ffwd = FeedForward(n_embd)
     self.lm_head = nn.Linear(n_embd, vocab_size)
 
   def forward(self, idx, targets=None):
@@ -118,6 +133,7 @@ class BigramLanguageModel(nn.Module):
     pos_emb = self.position_embedding_table(pos) # shape (T, C=n_embd)
     x = tok_emb + pos_emb # shape (B, T, C=n_embd)
     x = self.sa_heads(x) # token and pos information has been encoded, now apply one head of self-attention. (B, T, C=n_embd)
+    x = self.ffwd(x) # (B, T, C)
     logits = self.lm_head(x) # output of SA goes to the decoder language model head (B,T,vocab_size)
 
     if targets is None:

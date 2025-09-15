@@ -6,9 +6,9 @@ from torch.nn import functional as F
 
 batch_size = 32
 block_size = 8
-max_iters = 3000
-eval_interval = 300
-learning_rate = 1e-2
+max_iters = 5000
+eval_interval = 500
+learning_rate = 1e-3
 device = 'cuda' if torch.cuda.is_available() else 'cpu'
 eval_iters = 200
 n_embd = 32
@@ -90,7 +90,15 @@ class Head(nn.Module):
 
     return out
 
+class MultiHeadAttention(nn.Module):
+  # Multiple heads of self-attention in parallel
 
+  def __init__(self, num_heads, head_size):
+    super().__init__()
+    self.heads = nn.ModuleList([Head(head_size) for _ in range(num_heads)])
+
+  def forward(self, x):
+    return torch.cat([h(x) for h in self.heads], dim=-1)
 
 class BigramLanguageModel(nn.Module):
 
@@ -98,17 +106,19 @@ class BigramLanguageModel(nn.Module):
     super().__init__()
     self.token_embedding_table = nn.Embedding(vocab_size, n_embd)
     self.position_embedding_table = nn.Embedding(block_size, n_embd)
+    self.sa_heads = MultiHeadAttention(4, n_embd//4)
     self.lm_head = nn.Linear(n_embd, vocab_size)
 
   def forward(self, idx, targets=None):
     B, T = idx.shape
 
-
+    # idx and targets are both (B,T) tensor of integers
     tok_emb = self.token_embedding_table(idx) # (B,T,C=n_embd)
     pos = torch.arange(T, dtype=torch.long, device=device) # shape (T)
     pos_emb = self.position_embedding_table(pos) # shape (T, C=n_embd)
     x = tok_emb + pos_emb # shape (B, T, C=n_embd)
-    logits = self.lm_head(tok_emb) # (B,T,C=vocab_size)
+    x = self.sa_heads(x) # token and pos information has been encoded, now apply one head of self-attention. (B, T, C=n_embd)
+    logits = self.lm_head(x) # output of SA goes to the decoder language model head (B,T,vocab_size)
 
     if targets is None:
       loss = None
@@ -123,10 +133,17 @@ class BigramLanguageModel(nn.Module):
   def generate(self, idx, max_new_tokens):
     # idx is (B, T) array of indices in the current context
     for _ in range(max_new_tokens):
-      logits, loss = self(idx)
+      # crop idx to the last block_size tokens
+      idx_cond = idx[:, -block_size:]
+      # get the predictions
+      logits, loss = self(idx_cond)
+      # focus only on the last time step
       logits = logits[:, -1, :] # becomes (B, C)
+      # apply softmax to get probabilities
       probs = F.softmax(logits, dim=-1) # (B, C)
+      # sample from the distribution
       idx_next = torch.multinomial(probs, num_samples=1) # (B, 1)
+      # append sampled index to the running sequence
       idx = torch.cat((idx, idx_next), dim = 1) # (B, T+1)
     return idx
 
